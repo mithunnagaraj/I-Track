@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Box,
   Button,
@@ -24,6 +24,7 @@ import {
 } from '../services/calibrationService'
 import type { AccuracyTestResult, CalibrationMatrix, CalibrationPoint } from '../types/calibration'
 import type { GazePoint } from '../types/gaze'
+import { isTouchDevice } from '../utils/device'
 
 interface AccuracyTestModalProps {
   open: boolean
@@ -181,6 +182,13 @@ export const AccuracyTestModal = ({
       setTestResult(result)
     }
   }, [currentIndex, currentTarget.x, currentTarget.y, samples, testResult])
+
+  // Touch devices: capture automatically (tapping would mean looking away from the target).
+  const autoCapture = useMemo(() => isTouchDevice(), [])
+  useEffect(() => {
+    if (!open || !autoCapture || testResult || isSettling) return
+    if (sampleCount >= MIN_SAMPLES) captureVerificationPoint()
+  }, [autoCapture, captureVerificationPoint, isSettling, open, sampleCount, testResult])
 
   // Keybindings (Spacebar to capture, Escape to close)
   useEffect(() => {
@@ -364,8 +372,14 @@ export const AccuracyTestModal = ({
               Accuracy Verification: {VERIFICATION_TARGET_NAMES[currentIndex]}
             </DialogTitle>
             <Typography variant="body2" sx={{ color: '#94a3b8', mb: 1 }}>
-              Look directly at the yellow verification target. Once the counter reaches 10/10, press{' '}
-              <b>[Spacebar]</b>.
+              {autoCapture ? (
+                <>Keep looking at the yellow target. It captures automatically at 10/10.</>
+              ) : (
+                <>
+                  Look directly at the yellow verification target. Once the counter reaches 10/10, press{' '}
+                  <b>[Spacebar]</b>.
+                </>
+              )}
             </Typography>
             <Stack direction="row" spacing={1} justifyContent="center">
               <Chip
@@ -431,8 +445,12 @@ export const AccuracyTestModal = ({
             </Box>
           </DialogContent>
 
-          {/* Footer */}
-          <Stack direction="row" spacing={2} sx={{ zIndex: 10 }}>
+          {/* Footer. Extra bottom margin keeps taps clear of mobile browser toolbars. */}
+          <Stack
+            direction="row"
+            justifyContent="center"
+            sx={{ zIndex: 10, flexWrap: 'wrap', gap: 1.5, mb: 'calc(env(safe-area-inset-bottom, 0px) + 48px)' }}
+          >
             <Button
               variant="contained"
               color="secondary"

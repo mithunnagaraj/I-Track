@@ -17,6 +17,7 @@ import { calibrationService } from '../services/calibrationService'
 import type { CalibrationGridMode, CalibrationMatrix, CalibrationPoint } from '../types/calibration'
 import type { GazePoint } from '../types/gaze'
 import type { HeadWeights } from '../utils/gazeCalibration'
+import { isTouchDevice } from '../utils/device'
 
 interface CalibrationPageProps {
   gazePoint: GazePoint | null
@@ -90,6 +91,7 @@ export const CalibrationPage = ({
 
   const currentTarget = targets[currentIndex] ?? targets[targets.length - 1]
   const holdProgress = Math.min(1, sampleCount / MIN_CAPTURE_SAMPLES)
+  const autoCapture = useMemo(() => isTouchDevice(), [])
 
   // Settle delay on index change so user has time to move eyes to target
   useEffect(() => {
@@ -218,6 +220,13 @@ export const CalibrationPage = ({
     }
     setSampleCount(samplesBufferRef.current.length)
   }, [completedMatrix, gazePoint, hasStarted, isSettling, minConfidence])
+
+  // Touch devices: capture as soon as enough samples are buffered, so the user never has to
+  // look away from the target to tap a button.
+  useEffect(() => {
+    if (!autoCapture || !hasStarted || completedMatrix || isSettling) return
+    if (sampleCount >= MIN_CAPTURE_SAMPLES) capturePoint()
+  }, [autoCapture, capturePoint, completedMatrix, hasStarted, isSettling, sampleCount])
 
   // Initial Pre-Calibration Mode Selection Screen
   if (!hasStarted) {
@@ -453,10 +462,16 @@ export const CalibrationPage = ({
           Point {targetNames[currentIndex]}
         </Typography>
         <Typography variant="body1" sx={{ color: '#94a3b8', mb: 1 }}>
-          Look directly at the target. Press <b>[Spacebar]</b> once the sample counter reaches 12/12.
+          {autoCapture ? (
+            <>Keep looking at the target. It captures automatically at 12/12.</>
+          ) : (
+            <>
+              Look directly at the target. Press <b>[Spacebar]</b> once the sample counter reaches 12/12.
+            </>
+          )}
         </Typography>
 
-        <Stack direction="row" spacing={1} justifyContent="center" alignItems="center">
+        <Stack direction="row" justifyContent="center" alignItems="center" sx={{ flexWrap: 'wrap', gap: 1 }}>
           <Chip
             label={`Target ${currentIndex + 1} of ${targets.length} · ${Math.min(sampleCount, MIN_CAPTURE_SAMPLES)}/${MIN_CAPTURE_SAMPLES} samples (${gridMode})`}
             color="primary"
@@ -489,8 +504,12 @@ export const CalibrationPage = ({
         livePoint={gazePoint}
       />
 
-      {/* Footer controls */}
-      <Stack direction="row" spacing={2} sx={{ zIndex: 10 }}>
+      {/* Footer controls. Extra bottom margin keeps taps clear of mobile browser toolbars. */}
+      <Stack
+        direction="row"
+        justifyContent="center"
+        sx={{ zIndex: 10, flexWrap: 'wrap', gap: 1.5, mb: 'calc(env(safe-area-inset-bottom, 0px) + 48px)' }}
+      >
         <Button
           variant="contained"
           color="secondary"
