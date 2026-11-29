@@ -341,6 +341,15 @@ export const App = (): JSX.Element => {
     void initialize()
   }, [initialize])
 
+  // Calibration and the accuracy test need live gaze samples. Start tracking automatically,
+  // otherwise opening them before pressing Start leaves the sample counter stuck at 0.
+  const needsGaze = view === 'calibration' || accuracyModalOpen
+  useEffect(() => {
+    if (needsGaze && !isTracking && stream !== null) {
+      void startTracking()
+    }
+  }, [isTracking, needsGaze, startTracking, stream])
+
   useEffect(() => {
     if (!gazePoint) return
     const now = gazePoint.timestamp
