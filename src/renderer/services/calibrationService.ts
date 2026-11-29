@@ -6,6 +6,16 @@ import type {
   CalibrationProfile,
   VerificationTarget
 } from '../types/calibration'
+import {
+  addImplicitSample,
+  fitGazeCalibration,
+  leaveOneOutError,
+  predict as predictGaze,
+  solveLinear,
+  trainingError,
+  type GazeFit,
+  type HeadWeights
+} from '../utils/gazeCalibration'
 import { ipcService } from './ipcService'
 import { storageService } from './storageService'
 
@@ -77,42 +87,11 @@ export const CALIBRATION_TARGETS = CALIBRATION_TARGETS_5POINT
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value))
 
-const solve3x3 = (a: number[][], b: number[]): number[] => {
-  const n = 3
-  const aug = a.map((row, i) => [...row, b[i]])
-
-  for (let p = 0; p < n; p += 1) {
-    let maxRow = p
-    for (let r = p + 1; r < n; r += 1) {
-      if (Math.abs(aug[r][p]) > Math.abs(aug[maxRow][p])) maxRow = r
-    }
-    ;[aug[p], aug[maxRow]] = [aug[maxRow], aug[p]]
-
-    const pivot = aug[p][p]
-    if (Math.abs(pivot) < 1e-12) {
-      return [0, 0, 0.5] // fallback
-    }
-
-    for (let c = p; c <= n; c += 1) {
-      aug[p][c] /= pivot
-    }
-
-    for (let r = 0; r < n; r += 1) {
-      if (r === p) continue
-      const factor = aug[r][p]
-      for (let c = p; c <= n; c += 1) {
-        aug[r][c] -= factor * aug[p][c]
-      }
-    }
-  }
-
-  return [aug[0][n], aug[1][n], aug[2][n]]
-}
+const solve3x3 = (a: number[][], b: number[]): number[] => solveLinear(a, b) ?? [0, 0, 0.5]
 
 /**
- * Robust affine calibration solver with ridge regularization.
- * Maps (gazeX, gazeY) -> (screenX, screenY).
- * Guaranteed to never divide by zero or invert directions.
+ * Legacy eye-only affine solver with ridge regularization.
+ * Still computed for every calibration so the `h` field stays valid for older builds.
  */
 const computeRobustAffineMatrix = (points: CalibrationPoint[]): number[][] => {
   if (points.length < 3) {
@@ -123,8 +102,6 @@ const computeRobustAffineMatrix = (points: CalibrationPoint[]): number[][] => {
     ]
   }
 
-  // M = [gx, gy, 1]
-  // Normal equations: (M^T M + lambda*I) * A = M^T S
   const lambda = 0.001
   const mTm = [
     [lambda, 0, 0],
@@ -135,28 +112,12 @@ const computeRobustAffineMatrix = (points: CalibrationPoint[]): number[][] => {
   const mTsY = [0, 0, 0]
 
   for (const pt of points) {
-    const gx = pt.gazeX
-    const gy = pt.gazeY
-    const sx = pt.screenX
-    const sy = pt.screenY
-
-    mTm[0][0] += gx * gx
-    mTm[0][1] += gx * gy
-    mTm[0][2] += gx
-    mTm[1][0] += gy * gx
-    mTm[1][1] += gy * gy
-    mTm[1][2] += gy
-    mTm[2][0] += gx
-    mTm[2][1] += gy
-    mTm[2][2] += 1
-
-    mTsX[0] += gx * sx
-    mTsX[1] += gy * sx
-    mTsX[2] += sx
-
-    mTsY[0] += gx * sy
-    mTsY[1] += gy * sy
-    mTsY[2] += sy
+    const row = [pt.gazeX, pt.gazeY, 1]
+    for (let i = 0; i < 3; i += 1) {
+      for (let j = 0; j < 3; j += 1) mTm[i][j] += row[i] * row[j]
+      mTsX[i] += row[i] * pt.screenX
+      mTsY[i] += row[i] * pt.screenY
+    }
   }
 
   const coeffX = solve3x3(mTm, mTsX)
@@ -180,17 +141,65 @@ const applyHomography = (x: number, y: number, h: number[][]): { x: number; y: n
   return { x: nx / w, y: ny / w }
 }
 
-const distance = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y)
+const isFiniteArray = (value: unknown, length: number): value is number[] =>
+  Array.isArray(value) && value.length === length && value.every((v) => Number.isFinite(v))
 
-const computeAccuracy = (points: CalibrationPoint[], h: number[][]): number => {
-  if (points.length === 0) return 0
-  const meanError =
-    points.reduce((sum, point) => {
-      const estimated = applyHomography(point.gazeX, point.gazeY, h)
-      return sum + distance({ x: estimated.x, y: estimated.y }, { x: point.screenX, y: point.screenY })
-    }, 0) / points.length
+/** Returns the v2 fit stored in a matrix, or null if absent/malformed (-> legacy path). */
+const toFit = (matrix: CalibrationMatrix): GazeFit | null => {
+  if (matrix.version !== 2 || !matrix.model || !matrix.norm) return null
+  const size = matrix.model === 'quadratic' ? 6 : matrix.model === 'affine' ? 3 : 0
+  if (!size || !isFiniteArray(matrix.coeffX, size) || !isFiniteArray(matrix.coeffY, size)) return null
+  const { meanU, meanV, stdU, stdV } = matrix.norm
+  if (![meanU, meanV, stdU, stdV].every(Number.isFinite) || stdU <= 0 || stdV <= 0) return null
+  return {
+    model: matrix.model,
+    coeffX: matrix.coeffX,
+    coeffY: matrix.coeffY,
+    headWeightX: Number.isFinite(matrix.headWeightX) ? (matrix.headWeightX as number) : 0,
+    headWeightY: Number.isFinite(matrix.headWeightY) ? (matrix.headWeightY as number) : 0,
+    norm: matrix.norm
+  }
+}
 
-  return clamp01(1 - meanError) * 100
+const errorToAccuracy = (meanError: number): number => clamp01(1 - meanError) * 100
+
+const buildMatrix = (
+  points: CalibrationPoint[],
+  gridMode: CalibrationGridMode,
+  headWeights: HeadWeights,
+  createdAt = Date.now()
+): CalibrationMatrix => {
+  const h = computeRobustAffineMatrix(points.filter((p) => !p.implicit))
+  const fit = fitGazeCalibration(points, headWeights)
+  if (!fit) {
+    // Not enough / degenerate data: legacy-only matrix, scored on its training points.
+    const meanError =
+      points.length === 0
+        ? 1
+        : points.reduce((sum, p) => {
+            const e = applyHomography(p.gazeX, p.gazeY, h)
+            return sum + Math.hypot(clamp01(e.x) - p.screenX, clamp01(e.y) - p.screenY)
+          }, 0) / points.length
+    return { h, createdAt, accuracy: errorToAccuracy(meanError), gridMode }
+  }
+  const looError = leaveOneOutError(points, headWeights, fit.model)
+  // LOO is the honest score; training error only when there are too few points to hold one out.
+  const scoreError = looError ?? trainingError(fit, points)
+  return {
+    h,
+    createdAt,
+    accuracy: errorToAccuracy(scoreError),
+    gridMode,
+    version: 2,
+    model: fit.model,
+    coeffX: fit.coeffX,
+    coeffY: fit.coeffY,
+    headWeightX: fit.headWeightX,
+    headWeightY: fit.headWeightY,
+    norm: fit.norm,
+    looError,
+    samples: points
+  }
 }
 
 export const calibrationService = {
@@ -203,26 +212,46 @@ export const calibrationService = {
   startCalibration(): CalibrationPoint[] {
     return []
   },
-  finishCalibration(points: CalibrationPoint[], gridMode: CalibrationGridMode = '5-point'): CalibrationMatrix {
-    const h = computeRobustAffineMatrix(points)
-    const accuracy = computeAccuracy(points, h)
-    return {
-      h,
-      createdAt: Date.now(),
-      accuracy,
-      gridMode
-    }
+  finishCalibration(
+    points: CalibrationPoint[],
+    gridMode: CalibrationGridMode = '5-point',
+    headWeights: HeadWeights = { x: 0, y: 0 }
+  ): CalibrationMatrix {
+    return buildMatrix(points, gridMode, headWeights)
   },
+  /**
+   * Map an eye-tracker sample to screen space. Uses the v2 head-compensated model when present,
+   * otherwise the legacy eye-only affine `h` matrix (yaw/pitch ignored).
+   */
   applyCalibration(
-    raw: { x: number; y: number },
+    raw: { x: number; y: number; yaw?: number; pitch?: number },
     matrix: CalibrationMatrix | null
   ): { x: number; y: number } {
-    if (matrix === null || !matrix.h) return raw
+    if (matrix === null) return { x: raw.x, y: raw.y }
+    const fit = toFit(matrix)
+    if (fit) return predictGaze(fit, raw)
+    if (!matrix.h) return { x: raw.x, y: raw.y }
     const transformed = applyHomography(raw.x, raw.y, matrix.h)
     return {
       x: clamp01(Number.isFinite(transformed.x) ? transformed.x : raw.x),
       y: clamp01(Number.isFinite(transformed.y) ? transformed.y : raw.y)
     }
+  },
+  /**
+   * Add a ground-truth refinement sample and refit. Only v2 matrices with stored samples can be
+   * refined; anything else is returned unchanged. Keeps the original head weights so the model's
+   * input space doesn't shift under the user.
+   */
+  refineCalibration(matrix: CalibrationMatrix, sample: CalibrationPoint): CalibrationMatrix {
+    if (!toFit(matrix) || !Array.isArray(matrix.samples) || matrix.samples.length === 0) return matrix
+    const samples = addImplicitSample(matrix.samples, sample) as CalibrationPoint[]
+    const next = buildMatrix(
+      samples,
+      matrix.gridMode ?? '5-point',
+      { x: matrix.headWeightX ?? 0, y: matrix.headWeightY ?? 0 },
+      matrix.createdAt
+    )
+    return next.version === 2 ? next : matrix
   },
   async saveCalibration(matrix: CalibrationMatrix): Promise<void> {
     storageService.set(STORAGE_KEY, matrix)

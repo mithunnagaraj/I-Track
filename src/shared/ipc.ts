@@ -5,11 +5,32 @@ export interface ScreenSize {
   height: number
 }
 
+export interface CalibrationSamplePayload {
+  screenX: number
+  screenY: number
+  gazeX: number
+  gazeY: number
+  timestamp: number
+  yaw?: number
+  pitch?: number
+  implicit?: boolean
+}
+
 export interface CalibrationPayload {
+  /** Legacy affine matrix; always present for backward compatibility. */
   h: number[][]
   createdAt: number
   accuracy: number
   gridMode?: '5-point' | '9-point'
+  version?: 2
+  model?: 'affine' | 'quadratic'
+  coeffX?: number[]
+  coeffY?: number[]
+  headWeightX?: number
+  headWeightY?: number
+  norm?: { meanU: number; meanV: number; stdU: number; stdV: number }
+  looError?: number | null
+  samples?: CalibrationSamplePayload[]
 }
 
 export interface CalibrationProfilePayload {
@@ -50,6 +71,11 @@ export interface AppSettings {
   calibrationMode: '5-point' | '9-point'
   activeProfileId: string
   autoCheckUpdates: boolean
+  // Hands-free clicking
+  dwellClickEnabled: boolean
+  dwellTimeMs: number
+  dwellRadius: number
+  implicitRecalibration: boolean
 }
 
 export interface DisplayBounds {

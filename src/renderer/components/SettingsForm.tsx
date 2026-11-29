@@ -332,6 +332,65 @@ export const SettingsForm = ({
         </Stack>
       </Paper>
 
+      {/* Hands-Free Clicking */}
+      <Paper variant="outlined" sx={{ p: 2 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+          Hands-Free Clicking
+        </Typography>
+        <Stack spacing={1.5}>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={Boolean(settings.dwellClickEnabled)}
+                onChange={(event) => onChange({ dwellClickEnabled: event.target.checked })}
+              />
+            }
+            label="Dwell to Click (hold your gaze still to left-click)"
+          />
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 500 }}>
+              Dwell Time: {settings.dwellTimeMs ?? 900} ms
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              How long gaze must stay still before a click. Longer = fewer accidental clicks
+            </Typography>
+            <Slider
+              min={400}
+              max={2500}
+              step={50}
+              disabled={!settings.dwellClickEnabled}
+              value={settings.dwellTimeMs ?? 900}
+              onChange={(_event, value) => onChange({ dwellTimeMs: toSliderValue(value) })}
+            />
+          </Box>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 500 }}>
+              Dwell Area: {((settings.dwellRadius ?? 0.035) * 100).toFixed(1)}% of screen
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              How far gaze may wander while dwelling. Larger tolerates more jitter
+            </Typography>
+            <Slider
+              min={0.015}
+              max={0.08}
+              step={0.005}
+              disabled={!settings.dwellClickEnabled}
+              value={settings.dwellRadius ?? 0.035}
+              onChange={(_event, value) => onChange({ dwellRadius: toSliderValue(value) })}
+            />
+          </Box>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={Boolean(settings.implicitRecalibration)}
+                onChange={(event) => onChange({ implicitRecalibration: event.target.checked })}
+              />
+            }
+            label="Offer calibration corrections after the accuracy test"
+          />
+        </Stack>
+      </Paper>
+
       {/* Calibration Health & Prompts */}
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>

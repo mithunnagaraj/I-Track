@@ -8,6 +8,12 @@ export interface GazePoint {
   yaw?: number
   pitch?: number
   eyeOpenness?: number
+  /** One-Euro-filtered iris ratio (input to calibration). */
+  smoothRawX?: number
+  smoothRawY?: number
+  /** One-Euro-filtered head pose. */
+  smoothYaw?: number
+  smoothPitch?: number
 }
 
 export interface GazeData {

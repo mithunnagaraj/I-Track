@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { calibrationService } from '../services/calibrationService'
-import type { CalibrationMatrix } from '../types/calibration'
+import type { CalibrationMatrix, CalibrationPoint } from '../types/calibration'
 
 export const useCalibration = () => {
   const [matrix, setMatrix] = useState<CalibrationMatrix | null>(null)
@@ -18,7 +18,7 @@ export const useCalibration = () => {
   }, [])
 
   const apply = useCallback(
-    (point: { x: number; y: number }) => calibrationService.applyCalibration(point, matrix),
+    (point: { x: number; y: number; yaw?: number; pitch?: number }) => calibrationService.applyCalibration(point, matrix),
     [matrix]
   )
 
@@ -26,6 +26,19 @@ export const useCalibration = () => {
     await calibrationService.saveCalibration(next)
     setMatrix(next)
   }, [])
+
+  /** Fold ground-truth samples into the current v2 matrix, refit, and persist. */
+  const refine = useCallback(
+    async (samples: CalibrationPoint[]): Promise<CalibrationMatrix | null> => {
+      if (!matrix || matrix.version !== 2 || samples.length === 0) return null
+      const next = samples.reduce((m, s) => calibrationService.refineCalibration(m, s), matrix)
+      if (next === matrix) return null
+      await calibrationService.saveCalibration(next)
+      setMatrix(next)
+      return next
+    },
+    [matrix]
+  )
 
   const clear = useCallback(async () => {
     await calibrationService.deleteCalibration()
@@ -37,8 +50,9 @@ export const useCalibration = () => {
       matrix,
       apply,
       save,
+      refine,
       clear
     }),
-    [apply, clear, matrix, save]
+    [apply, clear, matrix, refine, save]
   )
 }

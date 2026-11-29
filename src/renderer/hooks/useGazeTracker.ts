@@ -34,7 +34,21 @@ export const useGazeTracker = (options?: UseGazeTrackerOptions) => {
   const filterRef = useRef<OneEuroFilter2D>(
     new OneEuroFilter2D({ minCutoff: 0.9, beta: 0.08, dCutoff: 1.0 })
   )
+  // Calibration inputs get their own filters so the calibrated cursor is as stable as the
+  // uncalibrated one (previously the calibrated path used unfiltered rawX/rawY).
+  const rawFilterRef = useRef<OneEuroFilter2D>(
+    new OneEuroFilter2D({ minCutoff: 0.9, beta: 0.08, dCutoff: 1.0 })
+  )
+  const headFilterRef = useRef<OneEuroFilter2D>(
+    new OneEuroFilter2D({ minCutoff: 0.9, beta: 0.08, dCutoff: 1.0 })
+  )
   const optionsRef = useRef<UseGazeTrackerOptions>(options ?? {})
+
+  const resetFilters = useCallback(() => {
+    filterRef.current.reset()
+    rawFilterRef.current.reset()
+    headFilterRef.current.reset()
+  }, [])
 
   useEffect(() => {
     optionsRef.current = options ?? {}
@@ -42,6 +56,10 @@ export const useGazeTracker = (options?: UseGazeTrackerOptions) => {
     // Map smoothing (0.1 - 0.95) to minCutoff (higher smoothing = lower cutoff = more stable fixations)
     const minCutoff = Math.max(0.2, (1 - smoothing) * 2.5)
     filterRef.current.setParameters({ minCutoff, beta: 0.08 })
+    // Iris ratios span ~0.3 (vs 0..1 for x/y), so velocity is ~3x smaller: scale beta up to keep
+    // the same saccade responsiveness. Head pose spans a few units, so scale beta down.
+    rawFilterRef.current.setParameters({ minCutoff, beta: 0.25 })
+    headFilterRef.current.setParameters({ minCutoff, beta: 0.03 })
   }, [options])
 
   const clamp01 = (value: number): number => Math.max(0, Math.min(1, value))
@@ -114,6 +132,12 @@ export const useGazeTracker = (options?: UseGazeTrackerOptions) => {
               const filtered = filterRef.current.filter(targetX, targetY, timestampMs)
               const stabilizedX = clamp01(filtered.x)
               const stabilizedY = clamp01(filtered.y)
+              const smoothRaw = rawFilterRef.current.filter(estimated.rawX, estimated.rawY, timestampMs)
+              const smoothHead = headFilterRef.current.filter(
+                estimated.yaw ?? 0,
+                estimated.pitch ?? 0,
+                timestampMs
+              )
 
               setGazePoint({
                 x: stabilizedX,
@@ -122,6 +146,10 @@ export const useGazeTracker = (options?: UseGazeTrackerOptions) => {
                 rawY: estimated.rawY,
                 yaw: estimated.yaw,
                 pitch: estimated.pitch,
+                smoothRawX: smoothRaw.x,
+                smoothRawY: smoothRaw.y,
+                smoothYaw: smoothHead.x,
+                smoothPitch: smoothHead.y,
                 eyeOpenness: estimated.eyeOpenness,
                 confidence: Math.min(1, Math.max(0, estimated.confidence * (detection.confidence ?? 1))),
                 timestamp: Date.now()
@@ -159,10 +187,10 @@ export const useGazeTracker = (options?: UseGazeTrackerOptions) => {
     }
     lastTimestampRef.current = 0
     lastFrameProcessedTimeRef.current = 0
-    filterRef.current.reset()
+    resetFilters()
     setIsTracking(true)
     frameRef.current = window.requestAnimationFrame(loop)
-  }, [initialize, isTracking, loop])
+  }, [initialize, isTracking, loop, resetFilters])
 
   const stopTracking = useCallback(() => {
     setIsTracking(false)
@@ -172,8 +200,8 @@ export const useGazeTracker = (options?: UseGazeTrackerOptions) => {
     }
     lastTimestampRef.current = 0
     lastFrameProcessedTimeRef.current = 0
-    filterRef.current.reset()
-  }, [])
+    resetFilters()
+  }, [resetFilters])
 
   const attachVideoElement = useCallback((video: HTMLVideoElement | null) => {
     videoRef.current = video

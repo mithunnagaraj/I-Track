@@ -6,18 +6,31 @@ import { GazeOverlay } from './components/GazeOverlay'
 import { GazeVisualizer } from './components/GazeVisualizer'
 import { useCalibration } from './hooks/useCalibration'
 import { useCameraStream } from './hooks/useCameraStream'
+import { useDwellClick } from './hooks/useDwellClick'
 import { useGazeTracker } from './hooks/useGazeTracker'
 import { useMouseControl } from './hooks/useMouseControl'
 import { useSettings } from './hooks/useSettings'
 import { calibrationService } from './services/calibrationService'
 import { ipcService } from './services/ipcService'
-import type { CalibrationProfile } from './types/calibration'
+import type { CalibrationPoint, CalibrationProfile } from './types/calibration'
+import { computeHeadWeights } from './utils/gazeCalibration'
+import type { GazePoint } from './types/gaze'
 import type { DisplayInfo, UpdateInfo } from './types/ipc'
 import { CalibrationPage } from './pages/CalibrationPage'
 import { HomePage } from './pages/HomePage'
 import { SettingsPage } from './pages/SettingsPage'
 
 type AppView = 'home' | 'calibration' | 'settings'
+
+/** Filtered iris + head pose for calibration (falls back to unfiltered/legacy fields). */
+const calibrationInput = (
+  g: GazePoint
+): { x: number; y: number; yaw?: number; pitch?: number } => ({
+  x: g.smoothRawX ?? g.rawX ?? g.x,
+  y: g.smoothRawY ?? g.rawY ?? g.y,
+  yaw: g.smoothYaw ?? g.yaw,
+  pitch: g.smoothPitch ?? g.pitch
+})
 
 export const App = (): JSX.Element => {
   const [view, setView] = useState<AppView>('home')
@@ -150,6 +163,14 @@ export const App = (): JSX.Element => {
     attachVideoElement
   } = useGazeTracker(trackerOptions)
 
+  // Head weights used when FITTING a new calibration. Applying a saved v2 calibration uses the
+  // weights stored in the matrix, so changing gains later doesn't silently skew an old fit.
+  const headWeights = useMemo(
+    () =>
+      computeHeadWeights(settings.gazeGainX, settings.gazeGainY, settings.headGainX, settings.headGainY),
+    [settings.gazeGainX, settings.gazeGainY, settings.headGainX, settings.headGainY]
+  )
+
   // Map raw gaze through calibration and apply user-configured alignment offsets
   const calibratedGaze = useMemo(() => {
     if (!gazePoint) return null
@@ -157,10 +178,7 @@ export const App = (): JSX.Element => {
     let y = gazePoint.y
 
     if (calibration.matrix) {
-      const mapped = applyCalibration({
-        x: gazePoint.rawX ?? gazePoint.x,
-        y: gazePoint.rawY ?? gazePoint.y
-      })
+      const mapped = applyCalibration(calibrationInput(gazePoint))
       x = mapped.x
       y = mapped.y
     }
@@ -182,6 +200,34 @@ export const App = (): JSX.Element => {
     settings.mouseSmoothing,
     settings.mouseSpeed,
     settings.screenIndex ?? 0
+  )
+
+  // Hands-free dwell clicking: opt-in, home view only, never while the accuracy test is open.
+  const dwellProgress = useDwellClick(
+    isTracking &&
+      settings.trackingEnabled &&
+      Boolean(settings.dwellClickEnabled) &&
+      view === 'home' &&
+      !accuracyModalOpen,
+    calibratedGaze,
+    {
+      dwellMs: settings.dwellTimeMs ?? 900,
+      radius: settings.dwellRadius ?? 0.035,
+      minConfidence: settings.minConfidence
+    }
+  )
+
+  // Apply verification-test corrections to the active calibration and its profile.
+  const handleApplyCorrections = useCallback(
+    async (samples: CalibrationPoint[]) => {
+      const next = await calibration.refine(samples)
+      if (next && activeProfile) {
+        await calibrationService.saveProfile({ ...activeProfile, matrix: next, updatedAt: Date.now() })
+        await refreshProfiles()
+      }
+      return next !== null
+    },
+    [activeProfile, calibration, refreshProfiles]
   )
 
   // Profile selection handler
@@ -247,18 +293,15 @@ export const App = (): JSX.Element => {
   const handleCenterGaze = useCallback(() => {
     if (!gazePoint) return
     if (calibration.matrix) {
-      const mapped = applyCalibration({
-        x: gazePoint.rawX ?? gazePoint.x,
-        y: gazePoint.rawY ?? gazePoint.y
-      })
+      const mapped = applyCalibration(calibrationInput(gazePoint))
       updateSettings({
         offsetX: Math.round((0.5 - mapped.x) * 100) / 100,
         offsetY: Math.round((0.5 - mapped.y) * 100) / 100
       })
     } else {
       updateSettings({
-        baselineX: Math.round((gazePoint.rawX ?? 0.5) * 1000) / 1000,
-        baselineY: Math.round((gazePoint.rawY ?? 0.55) * 1000) / 1000,
+        baselineX: Math.round((gazePoint.smoothRawX ?? gazePoint.rawX ?? 0.5) * 1000) / 1000,
+        baselineY: Math.round((gazePoint.smoothRawY ?? gazePoint.rawY ?? 0.55) * 1000) / 1000,
         offsetX: 0,
         offsetY: 0
       })
@@ -349,6 +392,7 @@ export const App = (): JSX.Element => {
           gazePoint={gazePoint}
           minConfidence={Math.min(settings.minConfidence, 0.35)}
           initialMode={settings.calibrationMode ?? '5-point'}
+          headWeights={headWeights}
           profileName={activeProfile?.name}
           onCancel={() => setView('home')}
           onComplete={(matrix) => {
@@ -458,6 +502,7 @@ export const App = (): JSX.Element => {
         calibratedGaze={calibratedGaze}
         fps={fps}
         targetDisplay={activeDisplay}
+        dwellProgress={settings.dwellClickEnabled ? dwellProgress : undefined}
         onClose={() => updateSettings({ debugModeEnabled: false })}
       />
 
@@ -465,6 +510,7 @@ export const App = (): JSX.Element => {
         open={accuracyModalOpen}
         gazePoint={gazePoint}
         matrix={calibration.matrix}
+        onApplyCorrections={settings.implicitRecalibration ? handleApplyCorrections : undefined}
         onClose={() => setAccuracyModalOpen(false)}
         onRecalibrate={() => {
           setAccuracyModalOpen(false)

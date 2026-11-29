@@ -16,11 +16,14 @@ import { AccuracyTestModal } from '../components/AccuracyTestModal'
 import { calibrationService } from '../services/calibrationService'
 import type { CalibrationGridMode, CalibrationMatrix, CalibrationPoint } from '../types/calibration'
 import type { GazePoint } from '../types/gaze'
+import type { HeadWeights } from '../utils/gazeCalibration'
 
 interface CalibrationPageProps {
   gazePoint: GazePoint | null
   minConfidence: number
   initialMode?: CalibrationGridMode
+  /** headGain/gazeGain, used to head-compensate the fit. */
+  headWeights?: HeadWeights
   profileName?: string
   onComplete: (matrix: CalibrationMatrix) => void
   onCancel: () => void
@@ -63,6 +66,7 @@ export const CalibrationPage = ({
   gazePoint,
   minConfidence,
   initialMode = '5-point',
+  headWeights,
   profileName,
   onComplete,
   onCancel,
@@ -80,7 +84,7 @@ export const CalibrationPage = ({
   const targets = useMemo(() => calibrationService.getTargets(gridMode), [gridMode])
   const targetNames = useMemo(() => calibrationService.getTargetNames(gridMode), [gridMode])
 
-  const samplesBufferRef = useRef<Array<{ x: number; y: number }>>([])
+  const samplesBufferRef = useRef<Array<{ x: number; y: number; yaw: number; pitch: number }>>([])
   const finalizedSamplesRef = useRef<CalibrationPoint[]>([])
   const settleTimerRef = useRef<number | null>(null)
 
@@ -121,12 +125,16 @@ export const CalibrationPage = ({
     // Median sampling rejects brief blinks and saccades better than an average.
     const avgX = median(recent.map((point) => point.x))
     const avgY = median(recent.map((point) => point.y))
+    const medYaw = median(recent.map((point) => point.yaw))
+    const medPitch = median(recent.map((point) => point.pitch))
 
     const sample: CalibrationPoint = {
       screenX: currentTarget.x,
       screenY: currentTarget.y,
       gazeX: avgX,
       gazeY: avgY,
+      yaw: medYaw,
+      pitch: medPitch,
       timestamp: Date.now()
     }
 
@@ -145,7 +153,7 @@ export const CalibrationPage = ({
 
     // All points finished!
     try {
-      const matrix = calibrationService.finishCalibration(nextSamples, gridMode)
+      const matrix = calibrationService.finishCalibration(nextSamples, gridMode, headWeights)
       setCompletedMatrix(matrix)
       void calibrationService.saveCalibration(matrix).catch((err: unknown) => {
         setError(err instanceof Error ? err.message : 'Failed to save calibration.')
@@ -155,7 +163,16 @@ export const CalibrationPage = ({
         finishError instanceof Error ? finishError.message : 'Failed to compute calibration matrix.'
       )
     }
-  }, [completedMatrix, currentIndex, currentTarget.x, currentTarget.y, gridMode, hasStarted, targets.length])
+  }, [
+    completedMatrix,
+    currentIndex,
+    currentTarget.x,
+    currentTarget.y,
+    gridMode,
+    hasStarted,
+    headWeights,
+    targets.length
+  ])
 
   // Keybindings: Spacebar or Enter to capture instantly; Esc to exit
   useEffect(() => {
@@ -190,7 +207,12 @@ export const CalibrationPage = ({
 
     const rawX = gazePoint.rawX ?? gazePoint.x
     const rawY = gazePoint.rawY ?? gazePoint.y
-    samplesBufferRef.current.push({ x: rawX, y: rawY })
+    samplesBufferRef.current.push({
+      x: rawX,
+      y: rawY,
+      yaw: gazePoint.yaw ?? 0,
+      pitch: gazePoint.pitch ?? 0
+    })
     if (samplesBufferRef.current.length > 30) {
       samplesBufferRef.current = samplesBufferRef.current.slice(-30)
     }

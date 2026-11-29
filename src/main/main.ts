@@ -110,11 +110,22 @@ const getRendererEntry = (): { kind: 'url' | 'file'; value: string } => {
   return { kind: 'file', value: path.join(__dirname, '../../renderer/index.html') }
 }
 
+const MOUSE_BUTTONS = new Set(['left', 'right', 'middle'])
+const isMouseButton = (value: unknown): value is 'left' | 'right' | 'middle' =>
+  typeof value === 'string' && MOUSE_BUTTONS.has(value)
+// Defense in depth for renderer-driven (dwell) clicks: never more than one click per window.
+const MIN_CLICK_INTERVAL_MS = 250
+let lastClickAt = 0
+
 const registerIpcHandlers = (): void => {
   ipcMain.handle(MOUSE_CHANNELS.MOVE, (_event, x: number, y: number, screenIndex = 0) => {
     mouseController.moveTo(x, y, screenIndex)
   })
-  ipcMain.handle(MOUSE_CHANNELS.CLICK, (_event, button: 'left' | 'right' | 'middle') => {
+  ipcMain.handle(MOUSE_CHANNELS.CLICK, (_event, button: unknown) => {
+    if (!isMouseButton(button)) return
+    const now = Date.now()
+    if (now - lastClickAt < MIN_CLICK_INTERVAL_MS) return
+    lastClickAt = now
     mouseController.click(button)
   })
   ipcMain.handle(MOUSE_CHANNELS.DOUBLE_CLICK, (_event, button: 'left' | 'right' | 'middle' = 'left') => {

@@ -22,7 +22,7 @@ import {
   VERIFICATION_TARGETS,
   VERIFICATION_TARGET_NAMES
 } from '../services/calibrationService'
-import type { AccuracyTestResult, CalibrationMatrix } from '../types/calibration'
+import type { AccuracyTestResult, CalibrationMatrix, CalibrationPoint } from '../types/calibration'
 import type { GazePoint } from '../types/gaze'
 
 interface AccuracyTestModalProps {
@@ -31,6 +31,15 @@ interface AccuracyTestModalProps {
   matrix: CalibrationMatrix | null
   onClose: () => void
   onRecalibrate: () => void
+  /** Refit the calibration with the verification samples. Only offered for v2 matrices. */
+  onApplyCorrections?: (samples: CalibrationPoint[]) => Promise<boolean>
+}
+
+interface RawInput {
+  x: number
+  y: number
+  yaw: number
+  pitch: number
 }
 
 const SETTLE_DELAY_MS = 400
@@ -47,7 +56,8 @@ export const AccuracyTestModal = ({
   gazePoint,
   matrix,
   onClose,
-  onRecalibrate
+  onRecalibrate,
+  onApplyCorrections
 }: AccuracyTestModalProps): JSX.Element => {
   const [currentIndex, setCurrentIndex] = useState(0)
   const [isSettling, setIsSettling] = useState(true)
@@ -58,6 +68,9 @@ export const AccuracyTestModal = ({
   >([])
 
   const rawBufferRef = useRef<Array<{ x: number; y: number }>>([])
+  const inputBufferRef = useRef<RawInput[]>([])
+  const [corrections, setCorrections] = useState<CalibrationPoint[]>([])
+  const [applyState, setApplyState] = useState<'idle' | 'applying' | 'applied' | 'failed'>('idle')
   const settleTimerRef = useRef<number | null>(null)
 
   const currentTarget = VERIFICATION_TARGETS[currentIndex] ?? VERIFICATION_TARGETS[0]
@@ -70,7 +83,10 @@ export const AccuracyTestModal = ({
       setSampleCount(0)
       setTestResult(null)
       setSamples([])
+      setCorrections([])
+      setApplyState('idle')
       rawBufferRef.current = []
+      inputBufferRef.current = []
     }
   }, [open])
 
@@ -79,6 +95,7 @@ export const AccuracyTestModal = ({
     if (!open || testResult) return
     setIsSettling(true)
     rawBufferRef.current = []
+    inputBufferRef.current = []
     setSampleCount(0)
 
     if (settleTimerRef.current !== null) {
@@ -100,17 +117,19 @@ export const AccuracyTestModal = ({
   useEffect(() => {
     if (!open || testResult || isSettling || !gazePoint) return
 
-    const calibrated = calibrationService.applyCalibration(
-      {
-        x: gazePoint.rawX ?? gazePoint.x,
-        y: gazePoint.rawY ?? gazePoint.y
-      },
-      matrix
-    )
+    const input: RawInput = {
+      x: gazePoint.smoothRawX ?? gazePoint.rawX ?? gazePoint.x,
+      y: gazePoint.smoothRawY ?? gazePoint.rawY ?? gazePoint.y,
+      yaw: gazePoint.smoothYaw ?? gazePoint.yaw ?? 0,
+      pitch: gazePoint.smoothPitch ?? gazePoint.pitch ?? 0
+    }
+    const calibrated = calibrationService.applyCalibration(input, matrix)
 
     rawBufferRef.current.push({ x: calibrated.x, y: calibrated.y })
+    inputBufferRef.current.push(input)
     if (rawBufferRef.current.length > 25) {
       rawBufferRef.current = rawBufferRef.current.slice(-25)
+      inputBufferRef.current = inputBufferRef.current.slice(-25)
     }
     setSampleCount(rawBufferRef.current.length)
   }, [gazePoint, isSettling, matrix, open, testResult])
@@ -131,9 +150,23 @@ export const AccuracyTestModal = ({
       gazeY: avgY
     }
 
+    // Median raw inputs at this known target: ground truth for "Apply Corrections".
+    const inputs = inputBufferRef.current.slice(-15)
+    const correction: CalibrationPoint = {
+      screenX: currentTarget.x,
+      screenY: currentTarget.y,
+      gazeX: median(inputs.map((p) => p.x)),
+      gazeY: median(inputs.map((p) => p.y)),
+      yaw: median(inputs.map((p) => p.yaw)),
+      pitch: median(inputs.map((p) => p.pitch)),
+      timestamp: Date.now()
+    }
+    setCorrections((prev) => [...prev, correction])
+
     const nextSamples = [...samples, newSample]
     setSamples(nextSamples)
     rawBufferRef.current = []
+    inputBufferRef.current = []
     setSampleCount(0)
 
     if (currentIndex < VERIFICATION_TARGETS.length - 1) {
@@ -282,10 +315,31 @@ export const AccuracyTestModal = ({
                   setSampleCount(0)
                   setTestResult(null)
                   setSamples([])
+                  setCorrections([])
+                  setApplyState('idle')
                 }}
               >
                 Re-test
               </Button>
+              {onApplyCorrections && matrix?.version === 2 && corrections.length > 0 ? (
+                <Button
+                  variant="outlined"
+                  color="success"
+                  disabled={applyState === 'applying' || applyState === 'applied'}
+                  onClick={() => {
+                    setApplyState('applying')
+                    void onApplyCorrections(corrections)
+                      .then((ok) => setApplyState(ok ? 'applied' : 'failed'))
+                      .catch(() => setApplyState('failed'))
+                  }}
+                >
+                  {applyState === 'applied'
+                    ? 'Corrections Applied'
+                    : applyState === 'failed'
+                      ? 'Apply Failed - Retry'
+                      : 'Apply Corrections'}
+                </Button>
+              ) : null}
               <Button
                 variant="outlined"
                 color="warning"

@@ -28,5 +28,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   gpuAcceleration: true,
   calibrationMode: '5-point',
   activeProfileId: 'default',
-  autoCheckUpdates: true
+  autoCheckUpdates: true,
+  // Hands-free clicking (dwell is opt-in: an accidental click storm is worse than no clicking)
+  dwellClickEnabled: false,
+  dwellTimeMs: 900,
+  dwellRadius: 0.035,
+  implicitRecalibration: true
 }

@@ -9,6 +9,8 @@ interface GazeOverlayProps {
   calibratedGaze?: GazePoint | null
   fps?: number
   targetDisplay?: DisplayInfo | null
+  /** 0..1 dwell-click progress; undefined when dwell clicking is off. */
+  dwellProgress?: number
   onClose?: () => void
 }
 
@@ -18,6 +20,7 @@ export const GazeOverlay = ({
   calibratedGaze,
   fps = 0,
   targetDisplay,
+  dwellProgress,
   onClose
 }: GazeOverlayProps): JSX.Element | null => {
   const [minimized, setMinimized] = useState(false)
@@ -160,6 +163,19 @@ export const GazeOverlay = ({
                   {pixelX}px , {pixelY}px
                 </Typography>
               </Stack>
+              {dwellProgress !== undefined ? (
+                <Stack direction="row" justifyContent="space-between">
+                  <Typography variant="caption" sx={{ color: '#94a3b8' }}>
+                    Dwell Click:
+                  </Typography>
+                  <Typography
+                    variant="caption"
+                    sx={{ color: dwellProgress >= 1 ? '#10b981' : '#fbbf24', fontWeight: 600 }}
+                  >
+                    {Math.round(dwellProgress * 100)}%
+                  </Typography>
+                </Stack>
+              ) : null}
             </Stack>
           </Box>
 
