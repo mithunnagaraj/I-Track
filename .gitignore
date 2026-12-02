@@ -9,3 +9,6 @@ pnpm-debug.log*
 coverage/
 .env
 .env.*
+
+# Claude Code agent worktrees (temporary, per session)
+.claude/worktrees/
