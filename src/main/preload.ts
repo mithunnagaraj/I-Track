@@ -6,6 +6,7 @@ import type {
   DesktopApi,
   DisplayInfo,
   MouseButton,
+  PauseStatus,
   ScreenSize,
   UpdateInfo
 } from '../shared/ipc'
@@ -65,7 +66,7 @@ const api: DesktopApi = {
     }
   },
   getAppVersion: () => Promise.resolve('0.1.0'),
-  getPaused: () => ipcRenderer.invoke(PAUSE_CHANNELS.GET) as Promise<boolean>,
+  getPaused: () => ipcRenderer.invoke(PAUSE_CHANNELS.GET) as Promise<PauseStatus>,
   onPauseChanged: (callback: (paused: boolean) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, paused: boolean) => callback(paused)
     ipcRenderer.on(PAUSE_CHANNELS.CHANGED, handler)

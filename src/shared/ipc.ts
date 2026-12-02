@@ -116,6 +116,12 @@ export interface UpdateInfo {
   error?: string
 }
 
+export interface PauseStatus {
+  paused: boolean
+  /** False when the global hotkey could not be registered (UI should warn). */
+  hotkeyRegistered: boolean
+}
+
 export interface DesktopApi {
   moveMouse: (x: number, y: number, screenIndex?: number) => Promise<void>
   click: (button: MouseButton) => Promise<void>
@@ -145,6 +151,6 @@ export interface DesktopApi {
   onUpdateStatusChanged: (callback: (info: UpdateInfo) => void) => () => void
   getAppVersion: () => Promise<string>
   /** Global pause (CommandOrControl+Shift+P): while true, main ignores mouse move/click IPC. */
-  getPaused: () => Promise<boolean>
+  getPaused: () => Promise<PauseStatus>
   onPauseChanged: (callback: (paused: boolean) => void) => () => void
 }

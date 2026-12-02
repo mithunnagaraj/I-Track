@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from '../shared/constants'
 import { describe, expect, it } from 'vitest'
 import {
   ButtonHoldTracker,
@@ -5,6 +6,7 @@ import {
   RateLimiter,
   validateButton,
   validateMove,
+  sanitizeSettings,
   validateSettingEntry
 } from './ipcValidation'
 
@@ -74,5 +76,34 @@ describe('ButtonHoldTracker', () => {
     t.up('right')
     expect(t.drain()).toEqual(['left'])
     expect(t.drain()).toEqual([])
+  })
+})
+
+describe('setting ranges and sanitizeSettings', () => {
+  it('rejects out of range', () => {
+    expect(validateSettingEntry('dwellTimeMs', 10).ok).toBe(false)
+    expect(validateSettingEntry('dwellTimeMs', 900).ok).toBe(true)
+    expect(validateSettingEntry('dwellRadius', 0.5).ok).toBe(false)
+    expect(validateSettingEntry('minConfidence', 2).ok).toBe(false)
+    expect(validateSettingEntry('mouseSmoothing', -0.1).ok).toBe(false)
+    expect(validateSettingEntry('screenIndex', 1.5).ok).toBe(false)
+  })
+  it('drops unknown keys and keeps base for invalid values', () => {
+    const out = sanitizeSettings({
+      evil: 1,
+      __proto__: { x: 1 },
+      dwellTimeMs: 99999,
+      mouseSmoothing: 0.2,
+      trackingEnabled: 'yes'
+    })
+    expect(out).not.toHaveProperty('evil')
+    expect(out.dwellTimeMs).toBe(DEFAULT_SETTINGS.dwellTimeMs)
+    expect(out.mouseSmoothing).toBe(0.2)
+    expect(out.trackingEnabled).toBe(DEFAULT_SETTINGS.trackingEnabled)
+    expect(Object.keys(out).sort()).toEqual(Object.keys(DEFAULT_SETTINGS).sort())
+  })
+  it('handles non-objects', () => {
+    expect(sanitizeSettings(null)).toEqual(DEFAULT_SETTINGS)
+    expect(sanitizeSettings([1])).toEqual(DEFAULT_SETTINGS)
   })
 })

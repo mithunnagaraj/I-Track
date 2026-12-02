@@ -24,15 +24,18 @@ import {
   RateLimiter,
   validateButton,
   validateMove,
+  sanitizeSettings,
   validateScreenIndex,
   validateSettingEntry
 } from './ipcValidation'
 
 const PAUSE_ACCELERATOR = 'CommandOrControl+Shift+P'
 let paused = false
+let hotkeyRegistered = false
 const heldButtons = new ButtonHoldTracker()
 const moveLimiter = new RateLimiter(8) // ~120 Hz max
 const clickLimiter = new RateLimiter(250) // max 4 clicks/s (dwell defense in depth)
+const doubleClickLimiter = new RateLimiter(500)
 const downUpLimiter = new RateLimiter(20)
 
 let mainWindow: ReturnType<typeof createMainWindow> | null = null
@@ -77,7 +80,7 @@ const loadSettingsFromDisk = async (): Promise<AppSettings | null> => {
     const raw = await fs.readFile(settingsFilePath(), 'utf-8')
     const parsed = JSON.parse(raw) as Partial<AppSettings>
     if (parsed && typeof parsed === 'object') {
-      return { ...DEFAULT_SETTINGS, ...parsed }
+      return sanitizeSettings(parsed)
     }
     return null
   } catch (error) {
@@ -163,7 +166,7 @@ const registerIpcHandlers = (): void => {
   ipcMain.handle(MOUSE_CHANNELS.DOUBLE_CLICK, (_event, button?: unknown) => {
     const b = validateButton(button, 'left')
     if (!b.ok) throw new Error(b.error)
-    if (paused || !clickLimiter.allow()) return
+    if (paused || !doubleClickLimiter.allow()) return
     mouseController.doubleClick(b.value)
   })
   ipcMain.handle(MOUSE_CHANNELS.MOUSE_DOWN, (_event, button?: unknown) => {
@@ -176,11 +179,12 @@ const registerIpcHandlers = (): void => {
   ipcMain.handle(MOUSE_CHANNELS.MOUSE_UP, (_event, button?: unknown) => {
     const b = validateButton(button, 'left')
     if (!b.ok) throw new Error(b.error)
-    // Releasing is always safe, so it is not blocked by pause or the rate limiter.
+    // Only releases buttons we pressed; not blocked by pause or the rate limiter.
+    if (!heldButtons.isHeld(b.value)) return
     heldButtons.up(b.value)
     mouseController.mouseUp(b.value)
   })
-  ipcMain.handle(PAUSE_CHANNELS.GET, () => paused)
+  ipcMain.handle(PAUSE_CHANNELS.GET, () => ({ paused, hotkeyRegistered }))
   ipcMain.handle(MOUSE_CHANNELS.GET_SCREEN_SIZE, (_event, screenIndex?: unknown) => {
     const idx = validateScreenIndex(screenIndex, screen.getAllDisplays().length)
     if (!idx.ok) throw new Error(idx.error)
@@ -194,9 +198,12 @@ const registerIpcHandlers = (): void => {
     cachedSettings = await loadSettingsFromDisk()
     return cachedSettings ?? DEFAULT_SETTINGS
   })
-  ipcMain.handle(SETTINGS_CHANNELS.SAVE_ALL, async (_event, settings: AppSettings) => {
-    cachedSettings = settings
-    await saveSettingsToDisk(settings)
+  ipcMain.handle(SETTINGS_CHANNELS.SAVE_ALL, async (_event, settings: unknown) => {
+    if (!cachedSettings) {
+      cachedSettings = (await loadSettingsFromDisk()) ?? { ...DEFAULT_SETTINGS }
+    }
+    cachedSettings = sanitizeSettings(settings, cachedSettings)
+    await saveSettingsToDisk(cachedSettings)
   })
   ipcMain.handle(SETTINGS_CHANNELS.GET, async (_event, key: string) => {
     if (!cachedSettings) {
@@ -295,7 +302,8 @@ const createWindow = async (): Promise<void> => {
 
 app.whenReady().then(async () => {
   registerIpcHandlers()
-  if (!globalShortcut.register(PAUSE_ACCELERATOR, () => setPaused(!paused))) {
+  hotkeyRegistered = globalShortcut.register(PAUSE_ACCELERATOR, () => setPaused(!paused))
+  if (!hotkeyRegistered) {
     console.warn(`Could not register pause hotkey ${PAUSE_ACCELERATOR}`)
   }
   await createWindow()

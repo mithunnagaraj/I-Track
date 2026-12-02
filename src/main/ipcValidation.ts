@@ -38,6 +38,24 @@ export const validateMove = (
   return { ok: true, value: { x: clamp(x), y: clamp(y), screenIndex: idx.value } }
 }
 
+const NUMBER_RANGES: Record<string, readonly [number, number]> = {
+  mouseSmoothing: [0, 1],
+  minConfidence: [0, 1],
+  calibrationRecency: [0, 365],
+  screenIndex: [0, 64],
+  mouseSpeed: [0.05, 10],
+  gazeGainX: [0, 20],
+  gazeGainY: [0, 20],
+  offsetX: [-2, 2],
+  offsetY: [-2, 2],
+  baselineX: [0, 1],
+  baselineY: [0, 1],
+  headGainX: [0, 20],
+  headGainY: [0, 20],
+  dwellTimeMs: [300, 5000],
+  dwellRadius: [0.005, 0.2]
+}
+
 /** Validates a settings key/value against DEFAULT_SETTINGS (key must exist, type must match, numbers finite). */
 export const validateSettingEntry = (
   key: unknown,
@@ -52,6 +70,10 @@ export const validateSettingEntry = (
   if (typeof value === 'number' && !Number.isFinite(value)) {
     return { ok: false, error: 'setting must be finite' }
   }
+  const range = NUMBER_RANGES[key]
+  if (range && typeof value === 'number' && (value < range[0] || value > range[1])) {
+    return { ok: false, error: 'setting out of range' }
+  }
   if (key === 'targetFps' && value !== 15 && value !== 30 && value !== 60) {
     return { ok: false, error: 'invalid targetFps' }
   }
@@ -62,6 +84,22 @@ export const validateSettingEntry = (
     return { ok: false, error: 'invalid screenIndex' }
   }
   return { ok: true, value: { key: key as keyof AppSettings, value } }
+}
+
+/** Builds a full settings object from untrusted input: known keys only, invalid entries keep `base`. */
+export const sanitizeSettings = (
+  raw: unknown,
+  base: AppSettings = DEFAULT_SETTINGS
+): AppSettings => {
+  const out: AppSettings = { ...base }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  const rec = raw as Record<string, unknown>
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    if (!Object.prototype.hasOwnProperty.call(rec, key)) continue
+    const r = validateSettingEntry(key, rec[key])
+    if (r.ok) (out as unknown as Record<string, unknown>)[key] = r.value.value
+  }
+  return out
 }
 
 /** Minimum-interval limiter. `now` is injectable for tests. */
@@ -80,6 +118,9 @@ export class ButtonHoldTracker {
   private held = new Set<MouseButton>()
   down(b: MouseButton): void {
     this.held.add(b)
+  }
+  isHeld(b: MouseButton): boolean {
+    return this.held.has(b)
   }
   up(b: MouseButton): void {
     this.held.delete(b)
