@@ -261,7 +261,11 @@ export const CalibrationPage = ({
             Eye Calibration Setup
           </Typography>
           {profileName ? (
-            <Chip label={`Profile: ${profileName}`} color="primary" sx={{ mb: 2, fontWeight: 700 }} />
+            <Chip
+              label={`Profile: ${profileName}`}
+              color="primary"
+              sx={{ mb: 2, fontWeight: 700 }}
+            />
           ) : null}
           <Typography variant="body1" sx={{ color: '#cbd5e1', mb: 3 }}>
             Choose calibration precision level. Look directly at each target circle and press{' '}
@@ -286,14 +290,17 @@ export const CalibrationPage = ({
               >
                 <FormControlLabel
                   value="5-point"
-                  control={<Radio sx={{ color: '#38bdf8', '&.Mui-checked': { color: '#38bdf8' } }} />}
+                  control={
+                    <Radio sx={{ color: '#38bdf8', '&.Mui-checked': { color: '#38bdf8' } }} />
+                  }
                   label={
                     <Box sx={{ textAlign: 'left', ml: 1 }}>
                       <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#f8fafc' }}>
                         5-Point Calibration (Fast & Comfortable)
                       </Typography>
                       <Typography variant="body2" sx={{ color: '#94a3b8' }}>
-                        Samples 4 screen corners and center. Quick calibration ideal for everyday web browsing.
+                        Samples 4 screen corners and center. Quick calibration ideal for everyday
+                        web browsing.
                       </Typography>
                     </Box>
                   }
@@ -312,14 +319,17 @@ export const CalibrationPage = ({
               >
                 <FormControlLabel
                   value="9-point"
-                  control={<Radio sx={{ color: '#10b981', '&.Mui-checked': { color: '#10b981' } }} />}
+                  control={
+                    <Radio sx={{ color: '#10b981', '&.Mui-checked': { color: '#10b981' } }} />
+                  }
                   label={
                     <Box sx={{ textAlign: 'left', ml: 1 }}>
                       <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#f8fafc' }}>
                         9-Point Calibration (High Precision 3×3 Grid)
                       </Typography>
                       <Typography variant="body2" sx={{ color: '#94a3b8' }}>
-                        Samples 9 points across edges and midpoints. Highest accuracy for precision cursor control.
+                        Samples 9 points across edges and midpoints. Highest accuracy for precision
+                        cursor control.
                       </Typography>
                     </Box>
                   }
@@ -383,10 +393,16 @@ export const CalibrationPage = ({
             Calculated Accuracy: <b>{Math.round(completedMatrix.accuracy)}%</b> ({gridMode})
           </Typography>
           <Typography variant="body1" sx={{ color: '#cbd5e1', mb: 3 }}>
-            Your personalized eye profile has been saved. You can start using I-Track or verify your accuracy with test targets.
+            Your personalized eye profile has been saved. You can start using I-Track or verify your
+            accuracy with test targets.
           </Typography>
 
-          <Stack direction="row" spacing={2} justifyContent="center" sx={{ flexWrap: 'wrap', gap: 1.5 }}>
+          <Stack
+            direction="row"
+            spacing={2}
+            justifyContent="center"
+            sx={{ flexWrap: 'wrap', gap: 1.5 }}
+          >
             <Button
               variant="contained"
               color="success"
@@ -457,7 +473,7 @@ export const CalibrationPage = ({
       }}
     >
       {/* Header Banner */}
-      <Box sx={{ textAlign: 'center', zIndex: 10, maxWidth: 650 }}>
+      <Box sx={{ textAlign: 'center', zIndex: 10, maxWidth: 650, width: '100%', minWidth: 0 }}>
         <Typography variant="h5" sx={{ fontWeight: 700, mb: 0.5, letterSpacing: -0.5 }}>
           Point {targetNames[currentIndex]}
         </Typography>
@@ -466,17 +482,28 @@ export const CalibrationPage = ({
             <>Keep looking at the target. It captures automatically at 12/12.</>
           ) : (
             <>
-              Look directly at the target. Press <b>[Spacebar]</b> once the sample counter reaches 12/12.
+              Look directly at the target. Press <b>[Spacebar]</b> once the sample counter reaches
+              12/12.
             </>
           )}
         </Typography>
 
-        <Stack direction="row" justifyContent="center" alignItems="center" sx={{ flexWrap: 'wrap', gap: 1 }}>
+        <Stack
+          direction="row"
+          justifyContent="center"
+          alignItems="center"
+          sx={{ flexWrap: 'wrap', gap: 1 }}
+        >
           <Chip
             label={`Target ${currentIndex + 1} of ${targets.length} · ${Math.min(sampleCount, MIN_CAPTURE_SAMPLES)}/${MIN_CAPTURE_SAMPLES} samples (${gridMode})`}
             color="primary"
             size="small"
-            sx={{ fontWeight: 600 }}
+            sx={{
+              fontWeight: 600,
+              maxWidth: '100%',
+              height: 'auto',
+              '& .MuiChip-label': { whiteSpace: 'normal', py: 0.5 }
+            }}
           />
           {gazePoint ? (
             <Chip
@@ -508,7 +535,12 @@ export const CalibrationPage = ({
       <Stack
         direction="row"
         justifyContent="center"
-        sx={{ zIndex: 10, flexWrap: 'wrap', gap: 1.5, mb: 'calc(env(safe-area-inset-bottom, 0px) + 48px)' }}
+        sx={{
+          zIndex: 10,
+          flexWrap: 'wrap',
+          gap: 1.5,
+          mb: 'calc(env(safe-area-inset-bottom, 0px) + 48px)'
+        }}
       >
         <Button
           variant="contained"

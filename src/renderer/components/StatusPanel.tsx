@@ -52,7 +52,7 @@ export const StatusPanel = ({
         useFlexGap
         alignItems="center"
         justifyContent="space-between"
-        sx={{ mb: 2 }}
+        sx={{ mb: 2, minWidth: 0 }}
       >
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
           {/* Camera Status */}
@@ -104,7 +104,14 @@ export const StatusPanel = ({
         </Stack>
 
         {/* Right side badges: Hardware GPU, FPS & Active Display */}
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack
+          direction="row"
+          spacing={1}
+          flexWrap="wrap"
+          useFlexGap
+          alignItems="center"
+          sx={{ minWidth: 0, maxWidth: '100%' }}
+        >
           <Chip
             size="small"
             label={gpuAcceleration ? '⚡ GPU Accel' : 'CPU Mode'}
@@ -144,7 +151,10 @@ export const StatusPanel = ({
       {/* Bottom row: Confidence gauge */}
       <Box>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
-          <Typography variant="caption" sx={{ color: '#94a3b8', fontWeight: 500, letterSpacing: 0.5 }}>
+          <Typography
+            variant="caption"
+            sx={{ color: '#94a3b8', fontWeight: 500, letterSpacing: 0.5 }}
+          >
             GAZE DETECTION CONFIDENCE
           </Typography>
           <Typography

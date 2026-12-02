@@ -1,14 +1,6 @@
-import {
-  Alert,
-  Box,
-  Button,
-  FormControl,
-  MenuItem,
-  Select,
-  Stack,
-  Typography
-} from '@mui/material'
+import { Alert, Box, Button, FormControl, MenuItem, Select, Stack, Typography } from '@mui/material'
 import { StatusPanel } from '../components/StatusPanel'
+import { DwellStatus } from '../components/DwellStatus'
 import { pageSx } from './styles'
 import type { CalibrationGridMode, CalibrationProfile } from '../types/calibration'
 import type { UpdateInfo } from '../types/ipc'
@@ -30,6 +22,12 @@ interface HomePageProps {
   updateInfo?: UpdateInfo
   showCalibrationPrompt?: boolean
   debugModeEnabled?: boolean
+  /** Opt-in dwell click setting (settings.dwellClickEnabled). */
+  dwellClickEnabled?: boolean
+  /** 0..1 progress of the current dwell; only meaningful while dwell click is enabled. */
+  dwellProgress?: number
+  /** Seam for a future pause API: when true the indicator shows "Paused". Not wired yet. */
+  dwellPaused?: boolean
   onStart: () => void
   onStop: () => void
   onOpenCalibration: () => void
@@ -60,6 +58,9 @@ export const HomePage = ({
   updateInfo,
   showCalibrationPrompt,
   debugModeEnabled,
+  dwellClickEnabled = false,
+  dwellProgress = 0,
+  dwellPaused = false,
   onStart,
   onStop,
   onOpenCalibration,
@@ -129,7 +130,9 @@ export const HomePage = ({
         >
           {hasCalibration
             ? `Calibration Reminder: Your calibration profile is ${
-                typeof calibrationAgeDays === 'number' ? `${calibrationAgeDays} days` : 'several days'
+                typeof calibrationAgeDays === 'number'
+                  ? `${calibrationAgeDays} days`
+                  : 'several days'
               } old. Running a quick recalibration will refresh gaze precision.`
             : 'Get Started: Complete a quick calibration to map your gaze accurately to your screen.'}
         </Alert>
@@ -149,6 +152,8 @@ export const HomePage = ({
         gridMode={gridMode}
         gpuAcceleration={gpuAcceleration}
       />
+
+      <DwellStatus enabled={dwellClickEnabled} progress={dwellProgress} paused={dwellPaused} />
 
       {/* Profile quick selector & actions */}
       {profiles.length > 1 && onSelectProfile && (
@@ -173,7 +178,14 @@ export const HomePage = ({
       )}
 
       {/* Action Toolbar */}
-      <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap alignItems="center">
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        spacing={1.5}
+        flexWrap="wrap"
+        useFlexGap
+        alignItems={{ xs: 'stretch', sm: 'center' }}
+        sx={{ '& > .MuiButton-root': { minHeight: 48 } }}
+      >
         <Button
           variant="contained"
           color={trackingActive ? 'primary' : 'success'}
@@ -185,11 +197,21 @@ export const HomePage = ({
         <Button variant="outlined" color="inherit" onClick={onStop}>
           ⏹ Stop
         </Button>
-        <Button variant="contained" color="secondary" onClick={onOpenCalibration} sx={{ fontWeight: 600 }}>
+        <Button
+          variant="contained"
+          color="secondary"
+          onClick={onOpenCalibration}
+          sx={{ fontWeight: 600 }}
+        >
           🎯 Calibrate ({gridMode})
         </Button>
         {hasCalibration && onOpenAccuracyTest && (
-          <Button variant="outlined" color="secondary" onClick={onOpenAccuracyTest} sx={{ fontWeight: 600 }}>
+          <Button
+            variant="outlined"
+            color="secondary"
+            onClick={onOpenAccuracyTest}
+            sx={{ fontWeight: 600 }}
+          >
             Verify Accuracy
           </Button>
         )}

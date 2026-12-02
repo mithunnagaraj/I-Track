@@ -442,6 +442,8 @@ export const App = (): JSX.Element => {
         updateInfo={updateInfo}
         showCalibrationPrompt={showCalibrationPrompt}
         debugModeEnabled={settings.debugModeEnabled}
+        dwellClickEnabled={Boolean(settings.dwellClickEnabled)}
+        dwellProgress={dwellProgress}
         onStart={() => {
           void startTracking()
         }}
