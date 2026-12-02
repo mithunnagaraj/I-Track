@@ -1,11 +1,12 @@
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
-import { app, ipcMain, systemPreferences } from 'electron'
+import { app, globalShortcut, ipcMain, screen, systemPreferences } from 'electron'
 import { MouseController } from './mouse/MouseController'
 import { createMainWindow } from './window'
 import {
   CALIBRATION_CHANNELS,
   MOUSE_CHANNELS,
+  PAUSE_CHANNELS,
   PROFILES_CHANNELS,
   SETTINGS_CHANNELS,
   SYSTEM_CHANNELS,
@@ -18,18 +19,57 @@ import type {
   UpdateInfo
 } from '../shared/ipc'
 import { DEFAULT_SETTINGS } from '../shared/constants'
+import {
+  ButtonHoldTracker,
+  RateLimiter,
+  validateButton,
+  validateMove,
+  sanitizeSettings,
+  validateScreenIndex,
+  validateSettingEntry
+} from './ipcValidation'
+
+const PAUSE_ACCELERATOR = 'CommandOrControl+Shift+P'
+let paused = false
+let hotkeyRegistered = false
+const heldButtons = new ButtonHoldTracker()
+const moveLimiter = new RateLimiter(8) // ~120 Hz max
+const clickLimiter = new RateLimiter(250) // max 4 clicks/s (dwell defense in depth)
+const doubleClickLimiter = new RateLimiter(500)
+const downUpLimiter = new RateLimiter(20)
 
 let mainWindow: ReturnType<typeof createMainWindow> | null = null
 const mouseController = new MouseController()
 
 let cachedSettings: AppSettings | null = null
+const releaseHeldButtons = (): void => {
+  for (const b of heldButtons.drain()) {
+    try {
+      mouseController.mouseUp(b)
+    } catch {
+      // best effort
+    }
+  }
+}
+
+const setPaused = (value: boolean): void => {
+  paused = value
+  if (paused) releaseHeldButtons()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(PAUSE_CHANNELS.CHANGED, paused)
+  }
+}
+
 let calibrationData: CalibrationPayload | null = null
 let profilesData: CalibrationProfilePayload[] | null = null
 
-let updateInfo: UpdateInfo = {
-  state: 'idle',
-  version: '0.1.0'
+// Auto-update is not configured (no signed release feed). Report that honestly.
+const UPDATES_UNCONFIGURED: UpdateInfo = {
+  state: 'unconfigured',
+  version: '0.1.0',
+  releaseNotes: 'Automatic updates are not configured for this build.'
 }
+let updateInfo: UpdateInfo = UPDATES_UNCONFIGURED
 
 const settingsFilePath = (): string => path.join(app.getPath('userData'), 'settings.json')
 const calibrationFilePath = (): string => path.join(app.getPath('userData'), 'calibration.json')
@@ -40,7 +80,7 @@ const loadSettingsFromDisk = async (): Promise<AppSettings | null> => {
     const raw = await fs.readFile(settingsFilePath(), 'utf-8')
     const parsed = JSON.parse(raw) as Partial<AppSettings>
     if (parsed && typeof parsed === 'object') {
-      return { ...DEFAULT_SETTINGS, ...parsed }
+      return sanitizeSettings(parsed)
     }
     return null
   } catch (error) {
@@ -110,36 +150,46 @@ const getRendererEntry = (): { kind: 'url' | 'file'; value: string } => {
   return { kind: 'file', value: path.join(__dirname, '../../renderer/index.html') }
 }
 
-const MOUSE_BUTTONS = new Set(['left', 'right', 'middle'])
-const isMouseButton = (value: unknown): value is 'left' | 'right' | 'middle' =>
-  typeof value === 'string' && MOUSE_BUTTONS.has(value)
-// Defense in depth for renderer-driven (dwell) clicks: never more than one click per window.
-const MIN_CLICK_INTERVAL_MS = 250
-let lastClickAt = 0
-
 const registerIpcHandlers = (): void => {
-  ipcMain.handle(MOUSE_CHANNELS.MOVE, (_event, x: number, y: number, screenIndex = 0) => {
-    mouseController.moveTo(x, y, screenIndex)
+  ipcMain.handle(MOUSE_CHANNELS.MOVE, (_event, x: unknown, y: unknown, screenIndex?: unknown) => {
+    const v = validateMove(x, y, screenIndex, screen.getAllDisplays().length)
+    if (!v.ok) throw new Error(v.error)
+    if (paused || !moveLimiter.allow()) return
+    mouseController.moveTo(v.value.x, v.value.y, v.value.screenIndex)
   })
   ipcMain.handle(MOUSE_CHANNELS.CLICK, (_event, button: unknown) => {
-    if (!isMouseButton(button)) return
-    const now = Date.now()
-    if (now - lastClickAt < MIN_CLICK_INTERVAL_MS) return
-    lastClickAt = now
-    mouseController.click(button)
+    const b = validateButton(button)
+    if (!b.ok) throw new Error(b.error)
+    if (paused || !clickLimiter.allow()) return
+    mouseController.click(b.value)
   })
-  ipcMain.handle(MOUSE_CHANNELS.DOUBLE_CLICK, (_event, button: 'left' | 'right' | 'middle' = 'left') => {
-    mouseController.doubleClick(button)
+  ipcMain.handle(MOUSE_CHANNELS.DOUBLE_CLICK, (_event, button?: unknown) => {
+    const b = validateButton(button, 'left')
+    if (!b.ok) throw new Error(b.error)
+    if (paused || !doubleClickLimiter.allow()) return
+    mouseController.doubleClick(b.value)
   })
-  ipcMain.handle(MOUSE_CHANNELS.MOUSE_DOWN, (_event, button: 'left' | 'right' | 'middle' = 'left') => {
-    mouseController.mouseDown(button)
+  ipcMain.handle(MOUSE_CHANNELS.MOUSE_DOWN, (_event, button?: unknown) => {
+    const b = validateButton(button, 'left')
+    if (!b.ok) throw new Error(b.error)
+    if (paused || !downUpLimiter.allow()) return
+    heldButtons.down(b.value)
+    mouseController.mouseDown(b.value)
   })
-  ipcMain.handle(MOUSE_CHANNELS.MOUSE_UP, (_event, button: 'left' | 'right' | 'middle' = 'left') => {
-    mouseController.mouseUp(button)
+  ipcMain.handle(MOUSE_CHANNELS.MOUSE_UP, (_event, button?: unknown) => {
+    const b = validateButton(button, 'left')
+    if (!b.ok) throw new Error(b.error)
+    // Only releases buttons we pressed; not blocked by pause or the rate limiter.
+    if (!heldButtons.isHeld(b.value)) return
+    heldButtons.up(b.value)
+    mouseController.mouseUp(b.value)
   })
-  ipcMain.handle(MOUSE_CHANNELS.GET_SCREEN_SIZE, (_event, screenIndex = 0) =>
-    mouseController.getScreenSize(screenIndex)
-  )
+  ipcMain.handle(PAUSE_CHANNELS.GET, () => ({ paused, hotkeyRegistered }))
+  ipcMain.handle(MOUSE_CHANNELS.GET_SCREEN_SIZE, (_event, screenIndex?: unknown) => {
+    const idx = validateScreenIndex(screenIndex, screen.getAllDisplays().length)
+    if (!idx.ok) throw new Error(idx.error)
+    return mouseController.getScreenSize(idx.value)
+  })
   ipcMain.handle(MOUSE_CHANNELS.GET_DISPLAYS, () => mouseController.getDisplays())
 
   // Settings
@@ -148,9 +198,12 @@ const registerIpcHandlers = (): void => {
     cachedSettings = await loadSettingsFromDisk()
     return cachedSettings ?? DEFAULT_SETTINGS
   })
-  ipcMain.handle(SETTINGS_CHANNELS.SAVE_ALL, async (_event, settings: AppSettings) => {
-    cachedSettings = settings
-    await saveSettingsToDisk(settings)
+  ipcMain.handle(SETTINGS_CHANNELS.SAVE_ALL, async (_event, settings: unknown) => {
+    if (!cachedSettings) {
+      cachedSettings = (await loadSettingsFromDisk()) ?? { ...DEFAULT_SETTINGS }
+    }
+    cachedSettings = sanitizeSettings(settings, cachedSettings)
+    await saveSettingsToDisk(cachedSettings)
   })
   ipcMain.handle(SETTINGS_CHANNELS.GET, async (_event, key: string) => {
     if (!cachedSettings) {
@@ -158,11 +211,13 @@ const registerIpcHandlers = (): void => {
     }
     return key in cachedSettings ? (cachedSettings as unknown as Record<string, unknown>)[key] : null
   })
-  ipcMain.handle(SETTINGS_CHANNELS.SET, async (_event, key: string, value: unknown) => {
+  ipcMain.handle(SETTINGS_CHANNELS.SET, async (_event, key: unknown, value: unknown) => {
+    const entry = validateSettingEntry(key, value)
+    if (!entry.ok) throw new Error(entry.error)
     if (!cachedSettings) {
       cachedSettings = (await loadSettingsFromDisk()) ?? DEFAULT_SETTINGS
     }
-    cachedSettings = { ...cachedSettings, [key]: value }
+    cachedSettings = { ...cachedSettings, [entry.value.key]: entry.value.value }
     await saveSettingsToDisk(cachedSettings)
   })
   ipcMain.handle(SETTINGS_CHANNELS.RESET, async () => {
@@ -216,40 +271,26 @@ const registerIpcHandlers = (): void => {
 
   // Updater
   ipcMain.handle(UPDATER_CHANNELS.GET_STATUS, () => updateInfo)
-  ipcMain.handle(UPDATER_CHANNELS.CHECK, async () => {
-    broadcastUpdateStatus({ state: 'checking', version: '0.1.0' })
-    // Simulate realistic checking in dev or production
-    await new Promise((resolve) => setTimeout(resolve, 1200))
-    const result: UpdateInfo = {
-      state: 'not-available',
-      version: '0.1.0',
-      releaseNotes: 'I-Track is up to date (v0.1.0).'
-    }
-    broadcastUpdateStatus(result)
-    return result
+  ipcMain.handle(UPDATER_CHANNELS.CHECK, () => {
+    broadcastUpdateStatus(UPDATES_UNCONFIGURED)
+    return UPDATES_UNCONFIGURED
   })
-  ipcMain.handle(UPDATER_CHANNELS.DOWNLOAD, async () => {
-    broadcastUpdateStatus({
-      state: 'downloading',
-      version: '0.2.0',
-      progress: 50
-    })
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    broadcastUpdateStatus({
-      state: 'downloaded',
-      version: '0.2.0',
-      progress: 100,
-      releaseNotes: 'Performance improvements and 9-point calibration ready to install.'
-    })
+  ipcMain.handle(UPDATER_CHANNELS.DOWNLOAD, () => {
+    broadcastUpdateStatus(UPDATES_UNCONFIGURED)
   })
   ipcMain.handle(UPDATER_CHANNELS.INSTALL, () => {
-    app.relaunch()
-    app.quit()
+    // No update can have been downloaded; do not relaunch.
+    broadcastUpdateStatus(UPDATES_UNCONFIGURED)
   })
 }
 
 const createWindow = async (): Promise<void> => {
   mainWindow = createMainWindow()
+  mainWindow.on('blur', releaseHeldButtons)
+  mainWindow.on('closed', () => {
+    releaseHeldButtons()
+    mainWindow = null
+  })
   const entry = getRendererEntry()
   if (entry.kind === 'url') {
     await mainWindow.loadURL(entry.value)
@@ -261,6 +302,10 @@ const createWindow = async (): Promise<void> => {
 
 app.whenReady().then(async () => {
   registerIpcHandlers()
+  hotkeyRegistered = globalShortcut.register(PAUSE_ACCELERATOR, () => setPaused(!paused))
+  if (!hotkeyRegistered) {
+    console.warn(`Could not register pause hotkey ${PAUSE_ACCELERATOR}`)
+  }
   await createWindow()
 
   app.on('activate', async () => {
@@ -272,4 +317,10 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('before-quit', releaseHeldButtons)
+app.on('will-quit', () => {
+  releaseHeldButtons()
+  globalShortcut.unregisterAll()
 })
