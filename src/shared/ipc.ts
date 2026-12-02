@@ -102,6 +102,7 @@ export type UpdateState =
   | 'downloading'
   | 'downloaded'
   | 'error'
+  | 'unconfigured'
 
 export interface UpdateInfo {
   state: UpdateState
@@ -143,4 +144,7 @@ export interface DesktopApi {
   getUpdateStatus: () => Promise<UpdateInfo>
   onUpdateStatusChanged: (callback: (info: UpdateInfo) => void) => () => void
   getAppVersion: () => Promise<string>
+  /** Global pause (CommandOrControl+Shift+P): while true, main ignores mouse move/click IPC. */
+  getPaused: () => Promise<boolean>
+  onPauseChanged: (callback: (paused: boolean) => void) => () => void
 }

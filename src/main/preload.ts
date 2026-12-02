@@ -12,6 +12,7 @@ import type {
 import {
   CALIBRATION_CHANNELS,
   MOUSE_CHANNELS,
+  PAUSE_CHANNELS,
   PROFILES_CHANNELS,
   SETTINGS_CHANNELS,
   SYSTEM_CHANNELS,
@@ -63,7 +64,15 @@ const api: DesktopApi = {
       ipcRenderer.removeListener(UPDATER_CHANNELS.STATUS_CHANGED, handler)
     }
   },
-  getAppVersion: () => Promise.resolve('0.1.0')
+  getAppVersion: () => Promise.resolve('0.1.0'),
+  getPaused: () => ipcRenderer.invoke(PAUSE_CHANNELS.GET) as Promise<boolean>,
+  onPauseChanged: (callback: (paused: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, paused: boolean) => callback(paused)
+    ipcRenderer.on(PAUSE_CHANNELS.CHANGED, handler)
+    return () => {
+      ipcRenderer.removeListener(PAUSE_CHANNELS.CHANGED, handler)
+    }
+  }
 }
 
 contextBridge.exposeInMainWorld('api', api)

@@ -41,3 +41,8 @@ export const PROFILES_CHANNELS = {
   SAVE_ALL: 'profiles:saveAll'
 } as const
 
+
+export const PAUSE_CHANNELS = {
+  GET: 'pause:get',
+  CHANGED: 'pause:changed'
+} as const
